@@ -1,0 +1,141 @@
+name: Build binaries
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux-x64
+            executable: logmetis
+          - os: windows-2022
+            platform: windows-x64
+            executable: logmetis.exe
+          - os: macos-15-intel
+            platform: macos-x64
+            executable: logmetis
+          - os: macos-15
+            platform: macos-arm64
+            executable: logmetis
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller==6.16.0
+      - name: Verify release tag
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $expected = "v$(python -c 'from logmetis import __version__; print(__version__)')"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the application version' }
+          if ($env:GITHUB_REF_NAME -cne $expected) {
+            throw "Release tag '$env:GITHUB_REF_NAME' does not match application version '$expected'"
+          }
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+      - name: Build executable
+        run: python -m PyInstaller --clean --noconfirm --onefile --name logmetis logmetis.py
+      - name: Smoke test external maps
+        shell: pwsh
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'logmetis-smoke'
+          $binaryDir = Join-Path $smoke 'bin'
+          $dataDir = Join-Path $smoke 'data'
+          New-Item -ItemType Directory -Force -Path (Join-Path $binaryDir 'maps'), $dataDir | Out-Null
+          Copy-Item 'dist/${{ matrix.executable }}' $binaryDir
+          if ($IsLinux -or $IsMacOS) {
+            chmod +x (Join-Path $binaryDir '${{ matrix.executable }}')
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to make smoke-test binary executable' }
+          }
+          $mapping = @'
+          input: {missing_value: '-'}
+          extraction: {method: fields_header, header_prefix: '#Fields:'}
+          ignore_lines: {prefixes: ['#']}
+          fields: {}
+          '@
+          [System.IO.File]::WriteAllText((Join-Path $binaryDir 'maps/ci-smoke.yaml'), $mapping, [System.Text.UTF8Encoding]::new($false))
+          [System.IO.File]::WriteAllText((Join-Path $dataDir 'example.log'), "#Fields: value`nhello`n", [System.Text.UTF8Encoding]::new($false))
+          $expectedVersion = "LogMetis $(python -c 'from logmetis import __version__; print(__version__)')"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the application version' }
+          $actualVersion = & (Join-Path $binaryDir '${{ matrix.executable }}') --version
+          if ($LASTEXITCODE -ne 0 -or $actualVersion -cne $expectedVersion) { throw 'Binary version does not match source' }
+          Push-Location $dataDir
+          try {
+            & (Join-Path $binaryDir '${{ matrix.executable }}') -f 'example.log' --source 'ci-smoke' -o '.' --format 'json'
+            if ($LASTEXITCODE -ne 0) { throw "Binary failed with exit code $LASTEXITCODE" }
+            $records = @(Get-Content 'example.json' -Raw | ConvertFrom-Json)
+            if ($records.Count -ne 1 -or $records[0].value -ne 'hello') { throw 'Unexpected binary output' }
+          } finally {
+            Pop-Location
+          }
+      - name: Package executable and external maps
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path 'package' | Out-Null
+          Copy-Item 'dist/${{ matrix.executable }}' 'package/'
+          if ($IsLinux -or $IsMacOS) {
+            chmod +x (Join-Path 'package' '${{ matrix.executable }}')
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to make packaged binary executable' }
+          }
+          Copy-Item -Recurse 'maps' 'package/'
+          Copy-Item 'README.md', 'LICENSE' 'package/'
+          tar -czf 'logmetis-${{ matrix.platform }}.tar.gz' -C 'package' .
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to create artifact archive' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logmetis-${{ matrix.platform }}
+          path: logmetis-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: logmetis-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          assets=(
+            release-assets/logmetis-linux-x64.tar.gz
+            release-assets/logmetis-windows-x64.tar.gz
+            release-assets/logmetis-macos-x64.tar.gz
+            release-assets/logmetis-macos-arm64.tar.gz
+          )
+          for asset in "${assets[@]}"; do
+            if [[ ! -s "$asset" ]]; then
+              echo "Missing or empty release asset: $asset" >&2
+              exit 1
+            fi
+          done
+          release_options=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            release_options+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --generate-notes "${release_options[@]}"

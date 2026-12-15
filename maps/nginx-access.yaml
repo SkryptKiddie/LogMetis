@@ -1,0 +1,45 @@
+name: nginx access logs
+version: 1
+description: Nginx predefined combined access log format with default escaping
+references:
+  - https://nginx.org/en/docs/http/ngx_http_log_module.html
+
+input:
+  encoding: utf-8
+  missing_value: '-'
+  preserve_percent_encoding: true
+  preserve_plus_signs: true
+  preserve_nginx_escaping: true
+
+extraction:
+  method: regex
+  pattern: >-
+    (?P<remote_addr>\S+)\s+-\s+(?P<remote_user>\S+)\s+\[(?P<time_local>[^\]]+)\]\s+"(?P<request>[^"]*)"\s+(?P<status>\S+)\s+(?P<body_bytes_sent>\S+)\s+"(?P<http_referer>[^"]*)"\s+"(?P<http_user_agent>[^"]*)"
+  match: full_line
+  on_error: report_file_and_line_and_skip_record
+
+ignore_lines:
+  blank: true
+  prefixes: []
+
+fields:
+  remote_addr: {type: string, description: Client address}
+  remote_user: {type: string, description: Authenticated user name}
+  time_local: {type: string, description: Local request time including UTC offset}
+  request: {type: string, description: Original request line}
+  status: {type: integer, description: HTTP response status}
+  body_bytes_sent: {type: integer, description: Response body bytes sent}
+  http_referer: {type: string, description: HTTP Referer header}
+  http_user_agent: {type: string, description: HTTP User-Agent header}
+
+example:
+  input: '192.0.2.10 - - [19/Mar/2026:00:00:10 +0000] "GET /index.html HTTP/1.1" 200 512 "-" "Example/1.0"'
+  record:
+    remote_addr: '192.0.2.10'
+    remote_user: null
+    time_local: '19/Mar/2026:00:00:10 +0000'
+    request: 'GET /index.html HTTP/1.1'
+    status: 200
+    body_bytes_sent: 512
+    http_referer: null
+    http_user_agent: Example/1.0

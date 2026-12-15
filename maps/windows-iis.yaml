@@ -1,0 +1,117 @@
+name: windows-iis
+version: 1
+description: Windows IIS W3C Extended log file format
+references:
+  - https://learn.microsoft.com/en-us/windows/win32/http/w3c-logging
+  - https://learn.microsoft.com/en-us/iis/configuration/system.applicationhost/sites/site/logfile/
+
+input:
+  encoding: ascii
+  allow_utf8_bom: true
+  line_endings: [CRLF, LF]
+  record_separator: line
+  field_separator: whitespace
+  field_quoting: none
+  missing_value: '-'
+  preserve_percent_encoding: true
+  preserve_plus_signs: true
+
+extraction:
+  method: fields_header
+  header_prefix: '#Fields:'
+  header_fields_separator: whitespace
+  header_scope: subsequent_records_until_next_fields_header
+  header_names_are_output_keys: true
+  unknown_fields: preserve_as_string
+  duplicate_header_names: error
+  empty_header: error
+  record_before_fields_header: error
+  field_count_mismatch: error
+  invalid_typed_value: error
+  on_error: report_file_and_line_and_skip_record
+  header_error: report_file_and_line_and_stop_file
+  processing_order:
+    - remove_line_ending
+    - read_fields_header_if_present
+    - ignore_other_matching_lines
+    - split_record_on_whitespace
+    - match_values_to_current_header_by_position
+    - replace_missing_value_with_null
+    - convert_known_field_types
+
+ignore_lines:
+  blank: true
+  prefixes:
+    - '#'
+
+timestamps:
+  timezone: UTC
+  date_format: YYYY-MM-DD
+  time_format: HH:mm:ss
+  retain_separate_fields: true
+
+output:
+  json:
+    format: array_of_objects
+    missing_value: null
+  csv:
+    header: true
+    delimiter: ','
+    quote_character: '"'
+    quote_escape: double
+    line_ending: CRLF
+    missing_value: ''
+    columns: union_of_header_fields_in_first_seen_order
+    absent_fields: ''
+    pre_scan_headers: true
+  encoding: utf-8
+
+fields:
+  date: {type: string, description: UTC date of the request}
+  time: {type: string, description: UTC time of the request}
+  s-sitename: {type: string, description: Site name or site ID}
+  s-computername: {type: string, description: Server computer name}
+  s-ip: {type: string, description: Server IP address}
+  cs-method: {type: string, description: HTTP request method}
+  cs-uri-stem: {type: string, description: Requested URI path}
+  cs-uri-query: {type: string, description: URI query string}
+  s-port: {type: integer, description: Server port}
+  cs-username: {type: string, description: Authenticated user name}
+  c-ip: {type: string, description: Client IP address}
+  cs-version: {type: string, description: HTTP protocol version}
+  cs(User-Agent): {type: string, description: Client user agent}
+  cs(Cookie): {type: string, description: Cookie content}
+  cs(Referer): {type: string, description: HTTP Referer header}
+  cs(Referrer): {type: string, description: HTTP referrer field}
+  cs-host: {type: string, description: HTTP Host header}
+  sc-status: {type: integer, description: HTTP response status}
+  sc-substatus: {type: integer, description: IIS HTTP substatus}
+  sc-win32-status: {type: integer, description: Windows status code}
+  sc-bytes: {type: integer, description: Bytes sent by the server}
+  cs-bytes: {type: integer, description: Bytes received by the server}
+  time-taken: {type: integer, unit: milliseconds, description: Request duration}
+  streamid: {type: integer, description: HTTP stream ID}
+
+example:
+  input: |
+    #Software: Microsoft Internet Information Services 10.0
+    #Version: 1.0
+    #Date: 2026-12-15 12:00:00
+    #Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) sc-status sc-substatus sc-win32-status time-taken
+    2026-12-15 12:00:00 192.0.2.10 GET /index.html id=42 443 - 192.0.2.25 Mozilla/5.0 - 200 0 0 15
+  record:
+    date: '2026-12-15'
+    time: '12:00:00'
+    s-ip: '192.0.2.10'
+    cs-method: GET
+    cs-uri-stem: /index.html
+    cs-uri-query: id=42
+    s-port: 443
+    cs-username: null
+    c-ip: '192.0.2.25'
+    cs(User-Agent): Mozilla/5.0
+    cs(Referer): null
+    sc-status: 200
+    sc-substatus: 0
+    sc-win32-status: 0
+    time-taken: 15

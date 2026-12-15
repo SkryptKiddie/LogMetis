@@ -1,0 +1,36 @@
+name: linux-syslog
+version: 1
+description: Linux local syslog text with traditional or ISO timestamps
+references:
+  - https://www.rsyslog.com/doc/configuration/templates.html
+
+input:
+  encoding: utf-8
+  missing_value: null
+
+extraction:
+  method: regex
+  pattern: >-
+    (?P<timestamp>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)\s+(?P<hostname>\S+)\s+(?P<program>[^\s:\[]+)(?:\[(?P<pid>\d+)\])?:\s?(?P<message>.*)
+  match: full_line
+  on_error: report_file_and_line_and_skip_record
+
+ignore_lines:
+  blank: true
+  prefixes: []
+
+fields:
+  timestamp: {type: string, description: Original timestamp without inferred year or time zone}
+  hostname: {type: string, description: Host that generated the message}
+  program: {type: string, description: Logging program or service}
+  pid: {type: integer, description: Optional process identifier}
+  message: {type: string, description: Complete log message}
+
+example:
+  input: 'Mar  9 12:34:56 web01 systemd[1]: Started Session 5 of User root.'
+  record:
+    timestamp: 'Mar  9 12:34:56'
+    hostname: web01
+    program: systemd
+    pid: 1
+    message: Started Session 5 of User root.

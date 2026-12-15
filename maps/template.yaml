@@ -1,0 +1,36 @@
+# Copy this file to maps/<source-name>.yaml and select it with --source <source-name>.
+# See "Creating a transformation" in CONTRIBUTING.md for supported options and limitations.
+name: custom-source
+version: 1
+description: Example single-line text log
+references: []
+
+input:
+  missing_value: '-'
+
+extraction:
+  method: regex
+  pattern: '(?P<timestamp>\S+)\s+(?P<level>\S+)\s+(?P<status>\S+)\s+(?P<message>.+)'
+
+  # Alternative: replace the two keys above with:
+  # method: fields_header
+  # header_prefix: '#Fields:'
+
+ignore_lines:
+  prefixes:
+    - '#'
+
+fields:
+  timestamp: {type: string, description: Timestamp as written in the source}
+  level: {type: string, description: Severity as written in the source}
+  status: {type: integer, description: Numeric status code}
+  message: {type: string, description: Event message}
+
+example:
+  input: '2026-12-15T12:00:00Z INFO 200 Service started'
+  record:
+    timestamp: '2026-12-15T12:00:00Z'
+    level: INFO
+    status: 200
+    message: Service started
+

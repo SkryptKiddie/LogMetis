@@ -1,0 +1,40 @@
+name: apache-error
+version: 1
+description: Apache HTTP Server 2.4 default text error log
+references:
+  - https://httpd.apache.org/docs/2.4/logs.html#errorlog
+
+input:
+  encoding: utf-8
+  missing_value: null
+
+extraction:
+  method: regex
+  pattern: >-
+    \[(?P<timestamp>[^\]]+)\]\s+\[(?:(?P<module>[^:\]\s]+):)?(?P<level>[^\]\s:]+)\]\s+\[pid\s+(?P<pid>\d+)(?::tid\s+(?P<tid>\d+))?\](?:\s+\[client\s+(?P<client>(?:\[[^\]]+\][^\]]*|[^\]]+))\])?\s+(?P<message>.*)
+  match: full_line
+  on_error: report_file_and_line_and_skip_record
+
+ignore_lines:
+  blank: true
+  prefixes: []
+
+fields:
+  timestamp: {type: string, description: Original server-local timestamp}
+  module: {type: string, description: Optional Apache module}
+  level: {type: string, description: Severity level}
+  pid: {type: integer, description: Process identifier}
+  tid: {type: integer, description: Optional thread identifier}
+  client: {type: string, description: Optional client address including port}
+  message: {type: string, description: Full error message and context}
+
+example:
+  input: '[Tue Dec 15 12:34:56.123456 2026] [core:error] [pid 1234:tid 5678] [client 192.0.2.10:54321] AH00124: Request failed'
+  record:
+    timestamp: 'Tue Dec 15 12:34:56.123456 2026'
+    module: core
+    level: error
+    pid: 1234
+    tid: 5678
+    client: '192.0.2.10:54321'
+    message: 'AH00124: Request failed'

@@ -1,0 +1,56 @@
+name: nginx-proxymanager
+version: 1
+description: Nginx Proxy Manager proxy-host access log in the default proxy format
+references:
+  - https://github.com/NginxProxyManager/nginx-proxy-manager/blob/develop/docker/rootfs/etc/nginx/conf.d/include/log-proxy.conf
+
+input:
+  encoding: utf-8
+  missing_value: '-'
+  preserve_percent_encoding: true
+  preserve_nginx_escaping: true
+
+extraction:
+  method: regex
+  pattern: >-
+    \[(?P<time_local>[^\]]+)\]\s+(?P<upstream_cache_status>\S+)\s+(?P<upstream_status>.+?)\s+(?P<status>\S+)\s+-\s+(?P<request_method>\S+)\s+(?P<scheme>\S+)\s+(?P<host>\S+)\s+"(?P<request_uri>[^"]*)"\s+\[Client\s+(?P<remote_addr>[^\]]*)\]\s+\[Length\s+(?P<body_bytes_sent>\S+)\]\s+\[Gzip\s+(?P<gzip_ratio>\S+)\]\s+\[Sent-to\s+(?P<server>.*?)\]\s+"(?P<http_user_agent>[^"]*)"\s+"(?P<http_referer>[^"]*)"
+  match: full_line
+  on_error: report_file_and_line_and_skip_record
+
+ignore_lines:
+  blank: true
+  prefixes: []
+
+fields:
+  time_local: {type: string, description: Local request time including UTC offset}
+  upstream_cache_status: {type: string, description: Upstream cache status}
+  upstream_status: {type: string, description: Upstream response status or status list}
+  status: {type: integer, description: HTTP response status}
+  request_method: {type: string, description: HTTP request method}
+  scheme: {type: string, description: Request scheme}
+  host: {type: string, description: Requested host}
+  request_uri: {type: string, description: Original request URI including query string}
+  remote_addr: {type: string, description: Client address}
+  body_bytes_sent: {type: integer, description: Response body bytes sent}
+  gzip_ratio: {type: string, description: Gzip compression ratio}
+  server: {type: string, description: Proxy Manager destination server}
+  http_user_agent: {type: string, description: HTTP User-Agent header}
+  http_referer: {type: string, description: HTTP Referer header}
+
+example:
+  input: '[13/Dec/2026:02:38:33 +0800] - 302 302 - GET https example.test "/" [Client 192.0.2.10] [Length 0] [Gzip -] [Sent-to 192.0.2.20] "Example/1.0" "-"'
+  record:
+    time_local: '13/Dec/2026:02:38:33 +0800'
+    upstream_cache_status: null
+    upstream_status: '302'
+    status: 302
+    request_method: GET
+    scheme: https
+    host: example.test
+    request_uri: /
+    remote_addr: '192.0.2.10'
+    body_bytes_sent: 0
+    gzip_ratio: null
+    server: '192.0.2.20'
+    http_user_agent: Example/1.0
+    http_referer: null

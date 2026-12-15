@@ -1,0 +1,37 @@
+name: linux-auditd
+version: 1
+description: Linux auditd raw text records
+references:
+  - https://man7.org/linux/man-pages/man8/auditd.8.html
+  - https://man7.org/linux/man-pages/man8/ausearch.8.html
+
+input:
+  encoding: utf-8
+  missing_value: null
+
+extraction:
+  method: regex
+  pattern: >-
+    (?:node=(?P<node>\S+)\s+)?type=(?P<record_type>\S+)\s+msg=audit\((?P<timestamp>\d+(?:\.\d+)?):(?P<serial>\d+)\):\s*(?P<message>.*)
+  match: full_line
+  on_error: report_file_and_line_and_skip_record
+
+ignore_lines:
+  blank: true
+  prefixes: []
+
+fields:
+  node: {type: string, description: Optional originating node}
+  record_type: {type: string, description: Audit record type}
+  timestamp: {type: string, description: Original Unix timestamp in seconds}
+  serial: {type: integer, description: Event serial number}
+  message: {type: string, description: Raw audit record payload}
+
+example:
+  input: 'type=SYSCALL msg=audit(1700000000.123:42): arch=c000003e syscall=59 success=yes'
+  record:
+    node: null
+    record_type: SYSCALL
+    timestamp: '1700000000.123'
+    serial: 42
+    message: arch=c000003e syscall=59 success=yes

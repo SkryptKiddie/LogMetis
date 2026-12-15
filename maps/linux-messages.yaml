@@ -1,0 +1,36 @@
+name: linux-messages
+version: 1
+description: Linux general system messages in syslog text format
+references:
+  - https://www.rsyslog.com/doc/configuration/templates.html
+
+input:
+  encoding: utf-8
+  missing_value: null
+
+extraction:
+  method: regex
+  pattern: >-
+    (?P<timestamp>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)\s+(?P<hostname>\S+)\s+(?P<program>[^\s:\[]+)(?:\[(?P<pid>\d+)\])?:\s?(?P<message>.*)
+  match: full_line
+  on_error: report_file_and_line_and_skip_record
+
+ignore_lines:
+  blank: true
+  prefixes: []
+
+fields:
+  timestamp: {type: string, description: Original timestamp without inferred year or time zone}
+  hostname: {type: string, description: Host that generated the message}
+  program: {type: string, description: Logging program or service}
+  pid: {type: integer, description: Optional process identifier}
+  message: {type: string, description: Complete system message}
+
+example:
+  input: '2026-03-09T12:34:57.123456+00:00 web01 kernel: usb device connected'
+  record:
+    timestamp: '2026-03-09T12:34:57.123456+00:00'
+    hostname: web01
+    program: kernel
+    pid: null
+    message: usb device connected

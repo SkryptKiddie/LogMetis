@@ -1,0 +1,46 @@
+name: apache-access
+version: 1
+description: Apache HTTP Server common and combined access logs
+references:
+  - https://httpd.apache.org/docs/2.4/logs.html
+
+input:
+  encoding: utf-8
+  missing_value: '-'
+  preserve_percent_encoding: true
+  preserve_log_escaping: true
+
+extraction:
+  method: regex
+  pattern: >-
+    (?P<remote_host>\S+)\s+(?P<remote_logname>\S+)\s+(?P<remote_user>\S+)\s+\[(?P<time_local>[^\]]+)\]\s+"(?P<request>(?:[^"\\]|\\.)*)"\s+(?P<status>\S+)\s+(?P<body_bytes_sent>\S+)(?:\s+"(?P<http_referer>(?:[^"\\]|\\.)*)"\s+"(?P<http_user_agent>(?:[^"\\]|\\.)*)")?
+  match: full_line
+  on_error: report_file_and_line_and_skip_record
+
+ignore_lines:
+  blank: true
+  prefixes: []
+
+fields:
+  remote_host: {type: string, description: Client address or remote host}
+  remote_logname: {type: string, description: Remote identity from identd}
+  remote_user: {type: string, description: Authenticated user}
+  time_local: {type: string, description: Request timestamp including UTC offset}
+  request: {type: string, description: Original request line}
+  status: {type: integer, description: HTTP response status}
+  body_bytes_sent: {type: integer, description: Response body bytes or missing token}
+  http_referer: {type: string, description: Optional HTTP Referer header}
+  http_user_agent: {type: string, description: Optional HTTP User-Agent header}
+
+example:
+  input: '192.0.2.10 - alice [15/Dec/2026:12:34:56 +0000] "GET /index.html HTTP/1.1" 200 512 "-" "Example/1.0"'
+  record:
+    remote_host: '192.0.2.10'
+    remote_logname: null
+    remote_user: alice
+    time_local: '15/Dec/2026:12:34:56 +0000'
+    request: 'GET /index.html HTTP/1.1'
+    status: 200
+    body_bytes_sent: 512
+    http_referer: null
+    http_user_agent: Example/1.0

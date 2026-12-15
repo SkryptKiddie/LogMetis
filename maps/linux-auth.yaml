@@ -1,0 +1,36 @@
+name: linux-auth
+version: 1
+description: Linux authentication and security syslog text
+references:
+  - https://www.rsyslog.com/doc/configuration/templates.html
+
+input:
+  encoding: utf-8
+  missing_value: null
+
+extraction:
+  method: regex
+  pattern: >-
+    (?P<timestamp>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)\s+(?P<hostname>\S+)\s+(?P<program>[^\s:\[]+)(?:\[(?P<pid>\d+)\])?:\s?(?P<message>.*)
+  match: full_line
+  on_error: report_file_and_line_and_skip_record
+
+ignore_lines:
+  blank: true
+  prefixes: []
+
+fields:
+  timestamp: {type: string, description: Original timestamp without inferred year or time zone}
+  hostname: {type: string, description: Host that generated the message}
+  program: {type: string, description: Logging program or service}
+  pid: {type: integer, description: Optional process identifier}
+  message: {type: string, description: Complete authentication message}
+
+example:
+  input: 'Mar  9 12:34:56 web01 sshd[1234]: Accepted publickey for alice from 192.0.2.10 port 54321 ssh2'
+  record:
+    timestamp: 'Mar  9 12:34:56'
+    hostname: web01
+    program: sshd
+    pid: 1234
+    message: Accepted publickey for alice from 192.0.2.10 port 54321 ssh2
