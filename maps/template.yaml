@@ -16,6 +16,11 @@ extraction:
   # method: fields_header
   # header_prefix: '#Fields:'
 
+  # Alternative: replace the two keys above with:
+  # method: key_value
+  # required_fields: [timestamp, level]  # Optional; these keys must be nonempty.
+  # Example input: timestamp=2026-12-15T12:00:00Z level=INFO status=200 message="Service started"
+
 ignore_lines:
   prefixes:
     - '#'

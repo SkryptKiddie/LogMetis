@@ -34,6 +34,204 @@ class LogMetisTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), f'LogMetis {__version__}')
         self.assertRegex(__version__, r'^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$')
 
+    def test_key_value_tokenizer_preserves_values(self):
+        line = r'date=2026-12-16 logid="0000000013" msg="blocked \"quoted\" request" path=C:\Windows\System32 query=a=b empty=""'
+        self.assertEqual(LogMetis(self.args).parse_key_value_record(line), {
+            'date': '2026-12-16', 'logid': '0000000013', 'msg': 'blocked "quoted" request',
+            'path': r'C:\Windows\System32', 'query': 'a=b', 'empty': '',
+        })
+
+    def test_key_value_tokenizer_rejects_malformed_and_duplicate_fields(self):
+        for line in ('', 'field="unterminated', 'field="value"suffix', 'field=one field=two', 'not-a-pair'):
+            with self.subTest(line=line):
+                with self.assertRaises(ValueError):
+                    LogMetis(self.args).parse_key_value_record(line)
+
+    def test_key_value_reader_handles_variable_fields_and_errors(self):
+        self.write_log('logid="0000000013" srcport=443 msg="blocked web request"\n'
+                       'action=deny srcport=invalid\n'
+                       'action=deny action=accept\n'
+                       'action=accept extra=value\n')
+        processor = LogMetis(self.args)
+        processor.mapping = {'extraction': {'method': 'key_value'}, 'input': {'missing_value': None},
+                             'ignore_lines': {'prefixes': []}, 'fields': {'srcport': {'type': 'integer'}}}
+        output = list(processor.read_records(self.log_path))
+        records = [values for kind, values in output if kind == 'record']
+        self.assertEqual(records, [
+            {'logid': '0000000013', 'srcport': 443, 'msg': 'blocked web request'},
+            {'action': 'accept', 'extra': 'value'},
+        ])
+        self.assertIn('invalid integer for srcport', processor.skipped_lines[(self.log_path, 2)])
+        self.assertIn('duplicate key', processor.skipped_lines[(self.log_path, 3)])
+
+    def test_fortigate_csv_json_and_jsonl_with_variable_fields(self):
+        self.write_log(r'date=2026-12-16 time=12:34:56 type="traffic" logid="0000000013" '
+                       r'eventtime=1734352496123456789 srcip=192.0.2.10 srcport=51512 '
+                       r'dstcountry="United States" msg="blocked web request" '
+                       r'custom="keep = text" path=C:\Windows\System32' + '\n'
+                       + r'date=2026-12-16 time=12:35:00 type="event" logid="0100032001" '
+                       r'msg="Administrator \"Alice\" logged in" user="admin" action=login' + '\n'
+                       + 'date=2026-12-16 time=12:35:01 logid=13 type=traffic srcport=invalid\n'
+                       + 'action=deny action=accept\n'
+                       + 'msg="unterminated\n')
+        expected = [
+            {'date': '2026-12-16', 'time': '12:34:56', 'type': 'traffic', 'logid': '0000000013',
+             'eventtime': '1734352496123456789', 'srcip': '192.0.2.10', 'srcport': 51512,
+             'dstcountry': 'United States', 'msg': 'blocked web request',
+             'custom': 'keep = text', 'path': r'C:\Windows\System32'},
+            {'date': '2026-12-16', 'time': '12:35:00', 'type': 'event', 'logid': '0100032001',
+             'msg': 'Administrator "Alice" logged in', 'user': 'admin', 'action': 'login'},
+        ]
+        for output_format in ('csv', 'json', 'jsonl'):
+            with self.subTest(output_format=output_format):
+                output_directory = os.path.join(self.temporary.name, output_format)
+                os.mkdir(output_directory)
+                args = SimpleNamespace(file=self.log_path, directory=None, source='fortinet-fortigate',
+                                       output=output_directory, format=output_format, verbose=True)
+                processor = LogMetis(args)
+                report = io.StringIO()
+                with contextlib.redirect_stderr(report):
+                    processor.validate()
+                    processor.process()
+                    processor.report_skipped()
+                self.assertIn(f'{self.log_path}:3: invalid integer for srcport', report.getvalue())
+                self.assertIn(f'{self.log_path}:4: duplicate key: action', report.getvalue())
+                self.assertIn(f'{self.log_path}:5: invalid key-value field', report.getvalue())
+                with open(os.path.join(output_directory, 'input.' + output_format), encoding='utf-8', newline='') as stream:
+                    if output_format == 'csv':
+                        reader = csv.DictReader(stream)
+                        columns = reader.fieldnames
+                        records = list(reader)
+                        wanted = [{key: str(row[key]) if key in row else '' for key in columns} for row in expected]
+                    elif output_format == 'json':
+                        records = json.load(stream)
+                        wanted = expected
+                    else:
+                        records = [json.loads(line) for line in stream]
+                        wanted = expected
+                self.assertEqual(records, wanted)
+
+    def test_fortigate_strict_and_source_collision(self):
+        self.write_log('date=2026-12-16 time=12:00:00 logid=13 type="traffic" srcport=443\n'
+                   'action=deny action=accept\n')
+        self.args.source = 'fortinet-fortigate'
+        self.args.strict = True
+        with self.assertRaisesRegex(ValueError, '1 malformed record'):
+            LogMetis(self.args).validate()
+        self.assertFalse(os.path.exists(os.path.join(self.temporary.name, 'input.csv')))
+        self.write_log('date=2026-12-16 time=12:00:00 logid=13 type="traffic" source_file="original"\n')
+        self.args.include_source = True
+        with self.assertRaisesRegex(ValueError, 'source_file.*conflicts with --include-source'):
+            LogMetis(self.args).validate()
+        self.assertFalse(os.path.exists(os.path.join(self.temporary.name, 'input.csv')))
+
+    def test_fortigate_rejects_unrelated_or_incomplete_key_values(self):
+        self.args.source = 'fortinet-fortigate'
+        for line in ('foo=bar', 'date=2026-12-16 time= logid=13 type=traffic'):
+            with self.subTest(line=line):
+                self.write_log(line + '\n')
+                processor = LogMetis(self.args)
+                with self.assertRaisesRegex(ValueError, 'no lines matched the selected format'):
+                    processor.validate()
+                self.assertIn('missing required fields', processor.skipped_lines[(self.log_path, 1)])
+                self.assertFalse(os.path.exists(os.path.join(self.temporary.name, 'input.csv')))
+
+    def test_fortigate_combined_jsonl_includes_source(self):
+        input_directory = os.path.join(self.temporary.name, 'inputs')
+        os.mkdir(input_directory)
+        paths = [os.path.join(input_directory, name) for name in ('first.log', 'second.log')]
+        for path, line in zip(paths, ('date=2026-12-16 time=12:00:00 logid=13 type="traffic" srcport=443',
+                          'date=2026-12-16 time=12:00:01 logid=14 type="event" msg="login succeeded"')):
+            with open(path, 'w', encoding='utf-8') as stream:
+                stream.write(line + '\n')
+        output_path = os.path.join(self.temporary.name, 'combined.jsonl')
+        result = subprocess.run(
+            [sys.executable, 'logmetis.py', '-d', input_directory, '--source', 'fortinet-fortigate',
+             '--combine', '-o', output_path, '--include-source', '--strict'],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        with open(output_path, encoding='utf-8') as stream:
+            records = [json.loads(line) for line in stream]
+        self.assertEqual(records, [
+            {'date': '2026-12-16', 'time': '12:00:00', 'logid': '13', 'type': 'traffic',
+             'srcport': 443, 'source_file': paths[0]},
+            {'date': '2026-12-16', 'time': '12:00:01', 'logid': '14', 'type': 'event',
+             'msg': 'login succeeded', 'source_file': paths[1]},
+        ])
+
+    def test_fortigate_map_example(self):
+        with open('maps/fortinet-fortigate.yaml', encoding='utf-8') as stream:
+            mapping = yaml.safe_load(stream)
+        self.write_log(mapping['example']['input'] + '\n')
+        self.args.source = 'fortinet-fortigate'
+        self.args.format = 'json'
+        processor = LogMetis(self.args)
+        processor.validate()
+        processor.process()
+        with open(os.path.join(self.temporary.name, 'input.json'), encoding='utf-8') as stream:
+            self.assertEqual(json.load(stream), [mapping['example']['record']])
+
+    def test_sonicwall_map_example(self):
+        with open('maps/sonicwall-firewall.yaml', encoding='utf-8') as stream:
+            mapping = yaml.safe_load(stream)
+        self.write_log(mapping['example']['input'] + '\n')
+        self.args.source = 'sonicwall-firewall'
+        self.args.format = 'json'
+        processor = LogMetis(self.args)
+        processor.validate()
+        processor.process()
+        with open(os.path.join(self.temporary.name, 'input.json'), encoding='utf-8') as stream:
+            self.assertEqual(json.load(stream), [mapping['example']['record']])
+
+    def test_sonicwall_syslog_headers_and_single_quoted_values(self):
+        self.write_log('id=firewall sn=00123 msg="Connection opened"\n'
+                       '<134> id=office sn=00123 appName=\'General HTTPS\'\n'
+                       'Dec  6 09:10:11 host id=firewall sn=00123 src=:443:X0\n'
+                       '192.0.2.1 id=firewall sn=00123 note="user id=other"\n')
+        self.args.source = 'sonicwall-firewall'
+        self.args.format = 'jsonl'
+        processor = LogMetis(self.args)
+        processor.validate()
+        processor.process()
+        with open(os.path.join(self.temporary.name, 'input.jsonl'), encoding='utf-8') as stream:
+            records = [json.loads(line) for line in stream]
+        self.assertEqual(records, [
+            {'id': 'firewall', 'sn': '00123', 'msg': 'Connection opened'},
+            {'syslog_header': '<134>', 'id': 'office', 'sn': '00123', 'appName': 'General HTTPS'},
+            {'syslog_header': 'Dec  6 09:10:11 host', 'id': 'firewall', 'sn': '00123', 'src': ':443:X0'},
+            {'syslog_header': '192.0.2.1', 'id': 'firewall', 'sn': '00123', 'note': 'user id=other'},
+        ])
+
+    def test_sonicwall_rejects_malformed_and_duplicate_fields(self):
+        self.write_log('id=firewall sn=00123 msg="ok"\n'
+                       'id=firewall sn=00123 msg="first" msg="second"\n'
+                       'id=firewall sn=00123 appName=\'unterminated\n'
+                       'other=log\n')
+        self.args.source = 'sonicwall-firewall'
+        self.args.strict = True
+        with self.assertRaisesRegex(ValueError, '3 malformed record'):
+            LogMetis(self.args).validate()
+        self.assertFalse(os.path.exists(os.path.join(self.temporary.name, 'input.csv')))
+
+    def test_sonicwall_csv_discovers_fields_and_skips_invalid_records(self):
+        self.write_log('<134> id=firewall sn=000123 msg="Connection closed" sent=257\n'
+                       'id=office sn=000456 appName=\'General DNS\' src=:53:X0\n'
+                       'id=firewall sn=000123 msg="first" msg="second"\n')
+        self.args.source = 'sonicwall-firewall'
+        processor = LogMetis(self.args)
+        processor.validate()
+        processor.process()
+        with open(os.path.join(self.temporary.name, 'input.csv'), encoding='utf-8', newline='') as stream:
+            records = list(csv.DictReader(stream))
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]['sn'], '000123')
+        self.assertEqual(records[0]['sent'], '257')
+        self.assertEqual(records[0]['appName'], '')
+        self.assertEqual(records[1]['appName'], 'General DNS')
+        self.assertEqual(records[1]['src'], ':53:X0')
+        self.assertIn('duplicate key: msg', processor.skipped_lines[(self.log_path, 3)])
+
     def test_include_source_combined_and_separate_csv_json(self):
         input_directory = os.path.join(self.temporary.name, 'inputs')
         os.mkdir(input_directory)

@@ -2,8 +2,10 @@
 # https://github.com/SkryptKiddie/LogMetis
 import os, argparse, re, yaml, json, csv, argcomplete, signal, sys, fnmatch, shutil, tempfile, hashlib
 
-__version__ = '0.1.0'
+__version__ = '0.1.1'
 SOURCE_FIELDS = ('source_file',)
+KEY_VALUE_TOKEN = re.compile(r'(?P<key>[A-Za-z0-9_.-]+)=(?:"(?P<quoted>(?:[^"\\]|\\.)*)"|(?P<unquoted>[^\s"]*))(?=\s|$)')
+SINGLE_QUOTE_KEY_VALUE_TOKEN = re.compile(r'''(?P<key>[A-Za-z0-9_.-]+)=(?:"(?P<quoted>(?:[^"\\]|\\.)*)"|'(?P<single_quoted>(?:[^'\\]|\\.)*)'|(?P<unquoted>(?!')[^\s"]*))(?=\s|$)''')
 
 
 def source_map_path(source):
@@ -11,9 +13,36 @@ def source_map_path(source):
     return os.path.join(base, 'maps', f'{source}.yaml')
 
 
+class ShowMaps(argparse.Action):
+    def __init__(self, option_strings, dest, **kwargs):
+        super().__init__(option_strings, dest, nargs=0, **kwargs)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        directory = os.path.dirname(source_map_path(''))
+        rows = []
+        try:
+            for filename in sorted(os.listdir(directory)):
+                if filename.endswith('.yaml'):
+                    with open(os.path.join(directory, filename), encoding='utf-8') as stream:
+                        mapping = yaml.safe_load(stream)
+                    if not isinstance(mapping, dict):
+                        raise ValueError(f'{filename} is not a YAML mapping')
+                    rows.append((str(mapping.get('name', filename[:-5])), str(mapping.get('description', ''))))
+        except (OSError, yaml.YAMLError, ValueError) as error:
+            parser.exit(2, f'Unable to list maps: {error}\n')
+        width = max((len(name) for name, _ in rows), default=4)
+        width = max(width, len('Name'))
+        print(f'{"Name":<{width}}  Description')
+        print(f'{"-" * width}  -----------')
+        for name, description in rows:
+            print(f'{name:<{width}}  {description}')
+        parser.exit()
+
+
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument('--version', action='version', version=f'LogMetis {__version__}')
+    parser.add_argument('--show-maps', action=ShowMaps, help='List available maps.')
     parser.add_argument("-f", "--file", required=False, type=str, help="Input file path.") # Either --file or --directory should be specified.
     parser.add_argument("-d", "--directory", required=False, type=str, help="Input directory path.") 
     parser.add_argument("--include", required=False, default="*", help="Filename glob for directory inputs (default: all files).")
@@ -112,7 +141,10 @@ class LogMetis:
 
     def read_records(self, path):
         fields = list(self.pattern.groupindex) if self.pattern else None
+        method = self.mapping['extraction'].get('method')
         header_prefix = self.mapping['extraction'].get('header_prefix')
+        prefix_pattern = self.mapping['extraction'].get('prefix_pattern') if method == 'key_value' else None
+        prefix_pattern = re.compile(prefix_pattern) if prefix_pattern else None
         missing_value = self.mapping['input']['missing_value']
         unmatched = False
         matched = False
@@ -155,6 +187,32 @@ class LogMetis:
                         continue
                     matched = True
                     values = [match.group(field) for field in fields]
+                elif method == 'key_value':
+                    try:
+                        prefix = {}
+                        if prefix_pattern:
+                            prefix_match = prefix_pattern.match(line)
+                            if prefix_match is None:
+                                raise ValueError('line does not match the key-value prefix')
+                            prefix = {key: value for key, value in prefix_match.groupdict().items() if value is not None}
+                            line = line[prefix_match.end():]
+                        parsed = self.parse_key_value_record(line, self.mapping['extraction'].get('single_quotes', False))
+                        if prefix.keys() & parsed.keys():
+                            raise ValueError('key-value field conflicts with prefix field')
+                        parsed = {**prefix, **parsed}
+                        required = self.mapping['extraction'].get('required_fields', [])
+                        missing = [field for field in required if field not in parsed or parsed[field] == '']
+                        if missing:
+                            raise ValueError(f"missing required fields: {', '.join(missing)}")
+                    except ValueError as error:
+                        unmatched = True
+                        self.skip_invalid(path, line_number, str(error))
+                        continue
+                    matched = True
+                    fields = list(parsed)
+                    self.check_source_fields(fields, f'{path}:{line_number}')
+                    yield 'header', fields
+                    values = list(parsed.values())
                 else:
                     if fields is None:
                         raise ValueError(f"{path}:{line_number}: record before {header_prefix} header")
@@ -182,9 +240,9 @@ class LogMetis:
         if (initial_stat.st_size, initial_stat.st_mtime_ns, initial_stat.st_ctime_ns) != (
                 final_stat.st_size, final_stat.st_mtime_ns, final_stat.st_ctime_ns):
             raise ValueError(f"{path}: input changed while being read")
-        if fields is None:
+        if fields is None and method != 'key_value':
             raise ValueError(f"{path}: missing {header_prefix} header")
-        if self.pattern and unmatched and not matched:
+        if (self.pattern or method == 'key_value') and unmatched and not matched:
             raise ValueError(f"{path}: no lines matched the selected format")
         actual_hash = digest.hexdigest()
         if path in self.input_hashes and self.input_hashes[path] != actual_hash:
@@ -197,7 +255,7 @@ class LogMetis:
         map_path = source_map_path(self.args.source)
         with open(map_path, encoding='utf-8') as source:
             self.mapping = yaml.safe_load(source)
-        if not isinstance(self.mapping, dict) or self.mapping.get('extraction', {}).get('method') not in ('fields_header', 'regex'):
+        if not isinstance(self.mapping, dict) or self.mapping.get('extraction', {}).get('method') not in ('fields_header', 'regex', 'key_value'):
             raise ValueError(f"{map_path}: unsupported or invalid extraction method")
         if self.mapping['extraction']['method'] == 'regex':
             self.pattern = re.compile(self.mapping['extraction']['pattern'])
@@ -245,9 +303,13 @@ class LogMetis:
                     raise ValueError(f"Output file already exists or conflicts with another input: {output_path}")
                 output_paths.add(output_key)
             columns = []
+            column_names = set()
             for kind, values in self.read_records(path):
                 if kind == 'header':
-                    columns.extend(field for field in values if field not in columns)
+                    for field in values:
+                        if field not in column_names:
+                            columns.append(field)
+                            column_names.add(field)
                     all_columns.update(values)
                 elif kind == 'record':
                     total_rows += 1
@@ -324,6 +386,33 @@ class LogMetis:
             if self.output_format == 'json':
                 destination.write('\n]\n')
         return count
+
+    def parse_key_value_record(self, line, single_quotes=False):
+        fields = {}
+        position = 0
+        while position < len(line):
+            while position < len(line) and line[position].isspace():
+                position += 1
+            if position == len(line):
+                break
+            match = (SINGLE_QUOTE_KEY_VALUE_TOKEN if single_quotes else KEY_VALUE_TOKEN).match(line, position)
+            if match is None:
+                raise ValueError(f'invalid key-value field at character {position + 1}')
+            key = match.group('key')
+            if key in fields:
+                raise ValueError(f'duplicate key: {key}')
+            value = match.group('quoted')
+            if value is not None:
+                value = re.sub(r'\\(["\\])', r'\1', value)
+            elif single_quotes and match.group('single_quoted') is not None:
+                value = re.sub(r"\\(['\\])", r'\1', match.group('single_quoted'))
+            else:
+                value = match.group('unquoted')
+            fields[key] = value
+            position = match.end()
+        if not fields:
+            raise ValueError('record has no key-value fields')
+        return fields
 
 class Prompts:
     def confirm_exit(signum=None, frame=None):

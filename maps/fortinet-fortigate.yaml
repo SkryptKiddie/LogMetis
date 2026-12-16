@@ -1,0 +1,79 @@
+name: fortinet-fortigate
+version: 1
+description: FortiGate raw key-value log records
+references:
+  - https://docs.fortinet.com/document/fortigate/8.0.2/fortios-log-message-reference/357866/log-message-fields
+
+input:
+  encoding: utf-8
+  missing_value: null
+
+extraction:
+  method: key_value
+  required_fields: [date, time, logid, type]
+  on_error: report_file_and_line_and_skip_record
+
+ignore_lines:
+  blank: true
+  prefixes: []
+
+fields:
+  date: {type: string, description: Log date}
+  time: {type: string, description: Log time}
+  eventtime: {type: string, description: Original event timestamp}
+  tz: {type: string, description: Logged time zone}
+  devname: {type: string, description: Device name}
+  devid: {type: string, description: Device identifier}
+  logid: {type: string, description: Log identifier including leading zeroes}
+  type: {type: string, description: Log type}
+  subtype: {type: string, description: Log subtype}
+  level: {type: string, description: Severity level}
+  vd: {type: string, description: Virtual domain}
+  srcip: {type: string, description: Source IP address}
+  srcname: {type: string, description: Source name}
+  srcport: {type: integer, description: Source port}
+  srcintf: {type: string, description: Source interface}
+  srcintfrole: {type: string, description: Source interface role}
+  dstip: {type: string, description: Destination IP address}
+  dstname: {type: string, description: Destination name}
+  dstport: {type: integer, description: Destination port}
+  dstintf: {type: string, description: Destination interface}
+  dstintfrole: {type: string, description: Destination interface role}
+  sessionid: {type: string, description: Session identifier}
+  proto: {type: integer, description: IP protocol number}
+  action: {type: string, description: Recorded action}
+  policyid: {type: integer, description: Policy identifier}
+  policytype: {type: string, description: Policy type}
+  poluuid: {type: string, description: Policy UUID}
+  service: {type: string, description: Service name}
+  dstcountry: {type: string, description: Destination country}
+  srccountry: {type: string, description: Source country}
+  trandisp: {type: string, description: NAT translation type}
+  transip: {type: string, description: Translated source IP address}
+  transport: {type: integer, description: Translated source port}
+  appid: {type: integer, description: Application identifier}
+  app: {type: string, description: Application name}
+  appcat: {type: string, description: Application category}
+  apprisk: {type: string, description: Application risk}
+  duration: {type: integer, description: Session duration in seconds}
+  sentbyte: {type: integer, description: Bytes sent}
+  rcvdbyte: {type: integer, description: Bytes received}
+  sentpkt: {type: integer, description: Packets sent}
+  rcvdpkt: {type: integer, description: Packets received}
+  msg: {type: string, description: Log message}
+
+example:
+  input: 'date=2026-12-16 time=12:34:56 logid="0000000013" type="traffic" subtype="forward" srcip=192.0.2.10 srcport=51512 dstip=198.51.100.20 dstport=443 action="accept" sentbyte=1850 msg="Web request permitted"'
+  record:
+    date: '2026-12-16'
+    time: '12:34:56'
+    logid: '0000000013'
+    type: traffic
+    subtype: forward
+    srcip: '192.0.2.10'
+    srcport: 51512
+    dstip: '198.51.100.20'
+    dstport: 443
+    action: accept
+    sentbyte: 1850
+    msg: Web request permitted

@@ -1,0 +1,51 @@
+name: sonicwall-firewall
+version: 1
+description: SonicWall firewall Enhanced Syslog records
+references:
+  - https://www.elastic.co/docs/reference/integrations/sonicwall_firewall
+
+input:
+  encoding: utf-8
+  missing_value: null
+
+extraction:
+  method: key_value
+  required_fields: [id, sn]
+  single_quotes: true
+  prefix_pattern: '^(?:(?P<syslog_header>(?:<\d{1,3}>[ \t]*)?(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ \t]+\d{1,2}[ \t]+\d{2}:\d{2}:\d{2}[ \t]+)?(?:[^\s=<>]+)?)[ \t]+)?(?=id=)'
+  on_error: report_file_and_line_and_skip_record
+
+ignore_lines:
+  blank: true
+  prefixes: []
+
+fields:
+  syslog_header: {type: string, description: Original syslog header when present}
+  id: {type: string, description: Configured syslog ID}
+  sn: {type: string, description: Firewall serial number}
+  time: {type: string, description: Original event timestamp}
+  fw: {type: string, description: Firewall address}
+  pri: {type: string, description: Event priority}
+  c: {type: string, description: Event category}
+  m: {type: string, description: Event message ID}
+  msg: {type: string, description: Event message}
+  src: {type: string, description: Source endpoint as logged}
+  dst: {type: string, description: Destination endpoint as logged}
+  proto: {type: string, description: Protocol as logged}
+  usr: {type: string, description: User as logged}
+
+example:
+  input: '<134> Dec 16 12:34:56 192.0.2.1 id=firewall sn=00001234ABCD time="2026-12-16 12:34:56" fw=192.0.2.1 pri=6 c=1024 m=537 msg="Connection Closed" src=192.0.2.10:51512:X0 dst=198.51.100.20:443:X1 proto=tcp/https'
+  record:
+    syslog_header: '<134> Dec 16 12:34:56 192.0.2.1'
+    id: firewall
+    sn: 00001234ABCD
+    time: '2026-12-16 12:34:56'
+    fw: '192.0.2.1'
+    pri: '6'
+    c: '1024'
+    m: '537'
+    msg: Connection Closed
+    src: '192.0.2.10:51512:X0'
+    dst: '198.51.100.20:443:X1'
+    proto: tcp/https

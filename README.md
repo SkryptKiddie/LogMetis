@@ -40,6 +40,8 @@ python logmetis.py -f path/to/iis.log --source windows-iis -o output --verbose
 
 LogMetis prompts to create the output directory if it does not exist. Use `--format json` for a JSON array or `--format jsonl` for JSON Lines, `--version` to check the application version, or `--help` for the full CLI reference. Prebuilt executables accept the same arguments.
 
+Use `--show-maps` to list the names and descriptions in the available YAML maps. The `--source` argument uses the map's filename without `.yaml`, which can differ from its displayed name.
+
 ## Usage
 
 Process a directory with a filename filter:
@@ -79,6 +81,7 @@ Input content is checked between validation and parsing. Each output is written 
 | `--strict` | Fail validation if any records are malformed. |
 | `--verbose` | Report skipped lines and their reasons. |
 | `--version` | Print the application version. |
+| `--show-maps` | List available map names and descriptions. |
 
 ## Supported transformations
 |Type|Source Name|
@@ -87,6 +90,8 @@ Input content is checked between validation and parsing. Each output is written 
 |nginx access logs|nginx-access|
 |nginx error logs|nginx-error|
 |nginx Proxy Manager proxy-host access|nginx-proxymanager|
+|Fortinet FortiGate raw logs|fortinet-fortigate|
+|SonicWall Enhanced Syslog|sonicwall-firewall|
 |Linux syslog|linux-syslog|
 |Linux authentication logs|linux-auth|
 |Linux system messages|linux-messages|
@@ -99,6 +104,10 @@ Input content is checked between validation and parsing. Each output is written 
 Input must be UTF-8 text with one record per line. Binary logs and multiline records require additional parser support.
 
 > The `nginx-error` map supports standard text error logs. JSON, syslog-prefixed, and other custom formats require a different parser or map. The timestamp is local and has no explicit time zone; the error message and its context are preserved as text.
+
+> The `fortinet-fortigate` map supports raw FortiGate key-value text records with nonempty `date`, `time`, `logid`, and `type` fields. Fields vary by log type; unknown fields are preserved as strings. Syslog-prefixed, CEF, CSV, and JSON exports are not supported by this map. Leading-zero log IDs and event timestamps remain strings.
+
+> The `sonicwall-firewall` map supports Enhanced Syslog key-value records beginning with `id`, with optional priority, traditional syslog timestamp, and hostname headers. Headers are preserved in `syslog_header`; records require nonempty `id` and `sn`. Repeated keys are rejected, including repeated `msg` fields seen in some SonicWall events. RFC 5424 headers, other export formats, and unquoted values containing spaces are not supported.
 
 > The Linux maps support local syslog text with traditional month/day or ISO-style timestamps, followed by a hostname and program name with an optional PID. They preserve the timestamp and complete message without inferring a missing year or time zone. Binary journals, forwarded RFC 5424 records, and custom formats require a different parser or map.
 
